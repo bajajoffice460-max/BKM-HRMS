@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BKM Tractor Dealership — Live HRMS &amp; GPS Attendance</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            bkm: { primary: '#187A38', hover: '#146C31', bg: '#F3F6F4' }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #dce4df; -webkit-tap-highlight-color: transparent; }
+    .app-shell { background-color: #F3F6F4; min-height: 100vh; }
+    .bkm-header { background: linear-gradient(135deg, #187A38 0%, #146C31 100%); }
+    .gps-spinner { width: 26px; height: 26px; border: 3px solid #e2e8f0; border-top-color: #187A38; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="flex justify-center text-slate-800 antialiased">
+  <div class="w-full max-w-md app-shell shadow-2xl relative overflow-x-hidden flex flex-col">
+
+    <!-- Loading Overlay -->
+    <div id="bootOverlay" class="fixed inset-0 z-[100] bg-[#F3F6F4] flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-16 h-16 rounded-2xl bg-[#187A38] text-white flex items-center justify-center shadow-lg mb-4">
+        <i data-lucide="tractor" class="w-9 h-9"></i>
+      </div>
+      <h2 class="text-base font-extrabold text-slate-800">BKM Tractor Dealership</h2>
+      <p id="bootStatusText" class="text-xs text-slate-500 mt-1">Connecting to Google Sheet...</p>
+      <div class="gps-spinner mt-5"></div>
+    </div>
+
+    <!-- Auth / Master Setup -->
+    <section id="authScreen" class="hidden min-h-screen flex flex-col bg-[#F3F6F4]">
+      <div class="bkm-header text-white px-6 pt-10 pb-10 rounded-b-[2rem] shadow-lg text-center">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center shadow-lg mb-3">
+          <i data-lucide="tractor" class="w-9 h-9 text-white"></i>
+        </div>
+        <h1 class="text-xl font-extrabold tracking-tight">BKM Tractor Dealership</h1>
+        <p class="text-xs text-emerald-100 mt-1 font-medium">Live HRMS &amp; GPS Attendance System</p>
+        <div class="inline-flex items-center gap-1.5 mt-3 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-[10px] font-bold">
+          <span id="authSyncDot" class="w-2 h-2 rounded-full bg-amber-300"></span>
+          <span id="authSyncText">Connecting...</span>
+        </div>
+      </div>
+
+      <div class="px-4 -mt-6 pb-8 flex-1">
+        <div class="bg-white rounded-2xl shadow-md border border-slate-200/80 p-5 space-y-4">
+          <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+            <button type="button" id="tabSignIn" onclick="switchAuthTab('signin')" class="py-2 rounded-lg text-xs font-bold bg-white text-[#187A38] shadow-sm">Sign In</button>
+            <button type="button" id="tabSetup" onclick="switchAuthTab('setup')" class="py-2 rounded-lg text-xs font-bold text-slate-600">Master Setup</button>
+          </div>
+
+          <form id="signInForm" onsubmit="handleSignIn(event)" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Employee ID or Mobile Number</label>
+              <input type="text" id="loginIdentifier" required placeholder="e.g. BKM-MGR or 9876543210" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+              <input type="password" id="loginPassword" required placeholder="Enter your password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm" />
+            </div>
+            <label class="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-[11px] text-[#146C31] cursor-pointer">
+              <input type="checkbox" id="loginPrivacyConsent" required class="mt-0.5 w-4 h-4 accent-[#187A38] shrink-0" />
+              <span><strong>Privacy &amp; GPS Consent:</strong> Point-in-time GPS verification only during Punch-In / Punch-Out.</span>
+            </label>
+            <p id="authError" class="hidden text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2"></p>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#187A38] hover:bg-[#146C31] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2">
+              <i data-lucide="log-in" class="w-4 h-4"></i> Sign In Securely
+            </button>
+          </form>
+
+          <form id="setupForm" onsubmit="handleManagerSetup(event)" class="hidden space-y-3 text-xs">
+            <div class="grid grid-cols-2 gap-2">
+              <input type="text" id="setupName" required value="Ritik Kumar Shrivastava" placeholder="Manager Name" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+              <input type="text" id="setupId" required placeholder="BKM-MGR" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 uppercase" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input type="tel" id="setupMobile" required placeholder="Mobile" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+              <input type="password" id="setupPassword" required minlength="6" placeholder="Password" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+            </div>
+            <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+              <span class="font-bold text-slate-800">GPS Geofence</span>
+              <button type="button" onclick="captureGpsTo('setupLat','setupLng','setupStatus')" class="px-2.5 py-1 rounded-lg bg-[#187A38] text-white font-bold text-[10px]">Capture GPS</button>
+            </div>
+            <input type="text" id="setupHubName" required value="BKM Tractor Dealership Main Hub" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+            <div class="grid grid-cols-3 gap-2">
+              <input type="number" step="any" id="setupLat" required placeholder="Lat" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+              <input type="number" step="any" id="setupLng" required placeholder="Lng" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+              <input type="number" min="30" max="2000" id="setupRadius" required value="200" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+            </div>
+            <p id="setupStatus" class="hidden text-[11px] font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-1.5"></p>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#187A38] text-white font-bold text-sm shadow-md">Complete Setup &amp; Sync</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main App -->
+    <div id="mainApp" class="hidden flex-1 flex flex-col">
+      <header class="bkm-header text-white px-4 py-3 flex items-center justify-between shadow-md sticky top-0 z-30">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+            <i data-lucide="tractor" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-sm font-extrabold truncate">BKM Tractor Dealership</h1>
+            <p id="headerSyncLabel" class="text-[10px] text-emerald-100 truncate">Connecting to Sheet...</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="manualSync()" title="Sync Now" class="text-[11px] font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1.5 rounded-lg">Sync</button>
+          <button onclick="logout()" class="text-[11px] font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1.5 rounded-lg">Logout</button>
+        </div>
+      </header>
+
+      <!-- Nav -->
+      <nav class="grid grid-cols-4 gap-1 bg-white border-b border-slate-200 px-2 py-1.5 text-[11px] font-bold sticky top-[60px] z-20">
+        <button onclick="navigateTo('dashboard')" id="nav-dashboard" class="py-1.5 rounded-lg bg-emerald-50 text-[#187A38]">Dashboard</button>
+        <button onclick="navigateTo('staff')" id="nav-staff" class="py-1.5 rounded-lg text-slate-600">Staff</button>
+        <button onclick="navigateTo('attendance')" id="nav-attendance" class="py-1.5 rounded-lg text-slate-600">Punch</button>
+        <button onclick="navigateTo('payroll')" id="nav-payroll" class="py-1.5 rounded-lg text-slate-600">Payroll</button>
+      </nav>
+
+      <!-- Dashboard -->
+      <section id="view-dashboard" class="app-view flex-1 p-4 space-y-4 pb-10">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-extrabold text-[#146C31]">Welcome, <span id="dashManagerName">Manager</span></h2>
+            <p id="dashHubLabel" class="text-xs text-slate-500">BKM Tractor Dealership</p>
+          </div>
+          <button onclick="exportAttendanceCSV()" class="px-3 py-1.5 rounded-xl bg-white border border-emerald-200 text-[#187A38] text-[11px] font-bold">Export CSV</button>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="bg-white rounded-2xl p-3 text-center border border-slate-100"><p class="text-[10px] text-slate-500">Staff</p><p id="kpiTotal" class="text-xl font-extrabold">0</p></div>
+          <div class="bg-white rounded-2xl p-3 text-center border border-emerald-100"><p class="text-[10px] text-emerald-700">Present</p><p id="kpiPresent" class="text-xl font-extrabold text-[#187A38]">0</p></div>
+          <div class="bg-white rounded-2xl p-3 text-center border border-blue-100"><p class="text-[10px] text-blue-700">Done</p><p id="kpiCompleted" class="text-xl font-extrabold text-blue-600">0</p></div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-100 overflow-hidden">
+          <div id="dealershipMap" class="w-full h-52"></div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-100 p-4 space-y-2">
+          <h3 class="text-xs font-bold uppercase text-slate-700">Today's Attendance</h3>
+          <div id="todayTeamBoard" class="space-y-2 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- Staff Management -->
+      <section id="view-staff" class="app-view hidden flex-1 p-4 space-y-4 pb-10">
+        <form onsubmit="handleAddStaff(event)" class="bg-white rounded-2xl p-4 border border-slate-100 space-y-2.5 text-xs">
+          <h3 class="font-bold text-slate-800">Add Staff Member</h3>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" id="staffId" required placeholder="ID (e.g. BKM-01)" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 uppercase" />
+            <input type="text" id="staffName" required placeholder="Full Name" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="tel" id="staffMobile" required placeholder="Mobile" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+            <input type="number" id="staffSalary" required placeholder="Monthly Salary (₹)" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+          </div>
+          <input type="password" id="staffPassword" required minlength="6" placeholder="Initial Password" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50" />
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-[#187A38] text-white font-bold">Save &amp; Sync Staff</button>
+        </form>
+        <div id="staffList" class="space-y-2 text-xs"></div>
+      </section>
+
+      <!-- Punch In / Out -->
+      <section id="view-attendance" class="app-view hidden flex-1 p-4 space-y-4 pb-10">
+        <div class="bg-white rounded-2xl p-4 border border-slate-100 space-y-3 text-center">
+          <p class="text-xs font-bold text-slate-700">GPS Attendance</p>
+          <p id="punchGpsLabel" class="text-[11px] text-slate-500">GPS not captured yet</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="punch('IN')" class="py-3 rounded-xl bg-[#187A38] text-white font-bold text-sm">Punch IN</button>
+            <button type="button" onclick="punch('OUT')" class="py-3 rounded-xl bg-slate-800 text-white font-bold text-sm">Punch OUT</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Payroll -->
+      <section id="view-payroll" class="app-view hidden flex-1 p-4 space-y-3 pb-10">
+        <div id="payrollList" class="space-y-2 text-xs"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const HRMS_API_URL = "https://script.google.com/macros/s/AKfycbzKlO3kujuOBHFKiirMrirUEoXtlDlVMiSNgI2LoI2fn4euVXJTr1htqY2n_gTxdrwlUw/exec";
+    const STORAGE_KEY = "bkm_hrms_state_v1";
+    const QUEUE_KEY = "bkm_hrms_queue_v1";
+
+    let state = {
+      hub: { name: "BKM Tractor Dealership Main Hub", lat: 26.649, lng: 84.918, radius: 200 },
+      users: [],
+      attendance: [],
+      sessionUser: null
+    };
+    let map = null;
+
+    function setSyncStatus(connected, text) {
+      const dot = document.getElementById("authSyncDot");
+      const authText = document.getElementById("authSyncText");
+      const headerLabel = document.getElementById("headerSyncLabel");
+      if (dot) dot.className = "w-2 h-2 rounded-full " + (connected ? "bg-emerald-300" : "bg-amber-300");
+      if (authText) authText.textContent = text;
+      if (headerLabel) headerLabel.textContent = text;
+    }
+
+    function queueAction(action, payload) {
+      const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+      q.push({ action, payload, queuedAt: new Date().toISOString() });
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
+    }
+
+    async function apiCall(action, payload = {}, queueOnFail = true) {
+      try {
+        const res = await fetch(HRMS_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action, ...payload })
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        setSyncStatus(true, "Google Sheet Connected");
+        return data;
+      } catch (err) {
+        if (queueOnFail) queueAction(action, payload);
+        setSyncStatus(false, "Offline Cache (Queued)");
+        return { ok: false, queued: true, error: err.message };
+      }
+    }
+
+    async function flushQueue() {
+      const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+      if (!q.length) return;
+      const remaining = [];
+      for (const item of q) {
+        try {
+          const res = await fetch(HRMS_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ action: item.action, ...item.payload })
+          });
+          if (!res.ok) remaining.push(item);
+        } catch (_) {
+          remaining.push(item);
+        }
+      }
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(remaining));
+    }
+
+    async function manualSync() {
+      setSyncStatus(false, "Syncing...");
+      await flushQueue();
+      await fetchBoot();
+      renderAll();
+    }
+
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function loadLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) state = { ...state, ...JSON.parse(raw) };
+      } catch (_) {}
+    }
+
+    function switchAuthTab(tab) {
+      const isSign = tab === "signin";
+      document.getElementById("signInForm").classList.toggle("hidden", !isSign);
+      document.getElementById("setupForm").classList.toggle("hidden", isSign);
+      document.getElementById("tabSignIn").className = isSign ? "py-2 rounded-lg text-xs font-bold bg-white text-[#187A38] shadow-sm" : "py-2 rounded-lg text-xs font-bold text-slate-600";
+      document.getElementById("tabSetup").className = !isSign ? "py-2 rounded-lg text-xs font-bold bg-white text-[#187A38] shadow-sm" : "py-2 rounded-lg text-xs font-bold text-slate-600";
+    }
+
+    function captureGpsTo(latId, lngId, statusId) {
+      const el = document.getElementById(statusId);
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(pos => {
+        document.getElementById(latId).value = pos.coords.latitude.toFixed(6);
+        document.getElementById(lngId).value = pos.coords.longitude.toFixed(6);
+        el.textContent = `GPS captured (±${Math.round(pos.coords.accuracy)}m)`;
+        el.classList.remove("hidden");
+      }, err => {
+        el.textContent = "GPS error: " + err.message;
+        el.classList.remove("hidden");
+      }, { enableHighAccuracy: true });
+    }
+
+    async function handleManagerSetup(e) {
+      e.preventDefault();
+      const manager = {
+        id: document.getElementById("setupId").value.trim().toUpperCase(),
+        name: document.getElementById("setupName").value.trim(),
+        mobile: document.getElementById("setupMobile").value.trim(),
+        password: document.getElementById("setupPassword").value,
+        role: "MANAGER",
+        salary: 0
+      };
+      state.hub = {
+        name: document.getElementById("setupHubName").value.trim(),
+        lat: parseFloat(document.getElementById("setupLat").value),
+        lng: parseFloat(document.getElementById("setupLng").value),
+        radius: parseInt(document.getElementById("setupRadius").value, 10) || 200
+      };
+      state.users = [manager];
+      state.sessionUser = manager;
+      saveLocal();
+      await apiCall("setup", { hub: state.hub, manager });
+      enterApp();
+    }
+
+    async function handleSignIn(e) {
+      e.preventDefault();
+      const idOrMob = document.getElementById("loginIdentifier").value.trim().toUpperCase();
+      const pass = document.getElementById("loginPassword").value;
+      const errEl = document.getElementById("authError");
+      errEl.classList.add("hidden");
+
+      let user = state.users.find(u =>
+        (String(u.id).toUpperCase() === idOrMob || String(u.mobile) === idOrMob) &&
+        String(u.password) === pass
+      );
+      if (!user) {
+        const remote = await apiCall("login", { identifier: idOrMob, password: pass }, false);
+        if (remote && remote.ok && remote.user) user = remote.user;
+      }
+      if (!user) {
+        errEl.textContent = "Invalid ID/mobile or password.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      state.sessionUser = user;
+      saveLocal();
+      enterApp();
+    }
+
+    function logout() {
+      state.sessionUser = null;
+      saveLocal();
+      document.getElementById("mainApp").classList.add("hidden");
+      document.getElementById("authScreen").classList.remove("hidden");
+    }
+
+    function enterApp() {
+      document.getElementById("authScreen").classList.add("hidden");
+      document.getElementById("mainApp").classList.remove("hidden");
+      document.getElementById("dashManagerName").textContent = state.sessionUser?.name || "Manager";
+      document.getElementById("dashHubLabel").textContent = state.hub.name;
+      navigateTo("dashboard");
+      renderAll();
+    }
+
+    function navigateTo(view) {
+      document.querySelectorAll(".app-view").forEach(v => v.classList.add("hidden"));
+      document.getElementById("view-" + view).classList.remove("hidden");
+      ["dashboard", "staff", "attendance", "payroll"].forEach(k => {
+        const b = document.getElementById("nav-" + k);
+        b.className = k === view ? "py-1.5 rounded-lg bg-emerald-50 text-[#187A38]" : "py-1.5 rounded-lg text-slate-600";
+      });
+      if (view === "dashboard") initMap();
+    }
+
+    function handleAddStaff(e) {
+      e.preventDefault();
+      const member = {
+        id: document.getElementById("staffId").value.trim().toUpperCase(),
+        name: document.getElementById("staffName").value.trim(),
+        mobile: document.getElementById("staffMobile").value.trim(),
+        salary: Number(document.getElementById("staffSalary").value) || 0,
+        password: document.getElementById("staffPassword").value,
+        role: "STAFF"
+      };
+      state.users.push(member);
+      saveLocal();
+      apiCall("addStaff", { staff: member });
+      e.target.reset();
+      renderAll();
+    }
+
+    function distanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000, toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function punch(type) {
+      if (!navigator.geolocation) return alert("Geolocation not supported.");
+      navigator.geolocation.getCurrentPosition(pos => {
+        const { latitude: lat, longitude: lng } = pos.coords;
+        const dist = Math.round(distanceMeters(lat, lng, state.hub.lat, state.hub.lng));
+        const withinGeofence = dist <= state.hub.radius;
+        const record = {
+          userId: state.sessionUser.id,
+          userName: state.sessionUser.name,
+          role: state.sessionUser.role || "STAFF",
+          type,
+          lat, lng, dist,
+          withinGeofence,
+          selfieStatus: "PENDING",
+          timestamp: new Date().toISOString()
+        };
+        state.attendance.unshift(record);
+        saveLocal();
+        apiCall("punch", { record });
+        const statusTxt = withinGeofence ? "Inside Hub" : "Outside Geofence";
+        document.getElementById("punchGpsLabel").textContent = `Punch ${type} recorded · ${dist}m (${statusTxt})`;
+        renderAll();
+      }, err => alert("GPS failed: " + err.message), { enableHighAccuracy: true });
+    }
+
+    function initMap() {
+      if (!window.L) return;
+      if (map) map.remove();
+      map = L.map("dealershipMap").setView([state.hub.lat, state.hub.lng], 15);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
+      L.circle([state.hub.lat, state.hub.lng], { radius: state.hub.radius, color: "#187A38", fillOpacity: 0.15 }).addTo(map);
+      L.marker([state.hub.lat, state.hub.lng]).addTo(map).bindPopup(state.hub.name);
+      setTimeout(() => map && map.invalidateSize(), 120);
+    }
+
+    function exportAttendanceCSV() {
+      const rows = [["Date", "Emp_ID", "Name", "Role", "Event", "Lat", "Lng", "Distance_m", "Geofence_Status", "Timestamp"]];
+      state.attendance.forEach(r => {
+        const dt = String(r.timestamp || "");
+        rows.push([
+          dt.slice(0, 10),
+          r.userId,
+          r.userName,
+          r.role || "STAFF",
+          r.type,
+          r.lat,
+          r.lng,
+          r.dist,
+          r.withinGeofence ? "INSIDE" : "OUTSIDE",
+          dt
+        ]);
+      });
+      const csv = rows.map(r => r.join(",")).join("
+");
+      const blob = new Blob([csv], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "bkm-attendance.csv";
+      a.click();
+    }
+
+    function renderAll() {
+      const staff = state.users.filter(u => String(u.role).toUpperCase() === "STAFF");
+      const today = new Date().toISOString().slice(0, 10);
+      const todayRecs = state.attendance.filter(r => String(r.timestamp).startsWith(today));
+      const inIds = new Set(todayRecs.filter(r => r.type === "IN").map(r => r.userId));
+      const outIds = new Set(todayRecs.filter(r => r.type === "OUT").map(r => r.userId));
+
+      document.getElementById("kpiTotal").textContent = staff.length;
+      document.getElementById("kpiPresent").textContent = inIds.size;
+      document.getElementById("kpiCompleted").textContent = outIds.size;
+
+      document.getElementById("todayTeamBoard").innerHTML = todayRecs.length
+        ? todayRecs.map(r => {
+            const ok = r.withinGeofence !== false && r.withinGeofence !== "false" && r.withinGeofence !== "OUTSIDE";
+            const badge = ok
+              ? `<span class="text-emerald-700 font-semibold">${r.dist}m · OK</span>`
+              : `<span class="text-rose-600 font-semibold">${r.dist}m · Out</span>`;
+            return `<div class="flex justify-between p-2 rounded-xl bg-slate-50"><span><b>${r.userName}</b> (${r.type})</span>${badge}</div>`;
+          }).join("")
+        : `<p class="text-slate-400">No punches today.</p>`;
+
+      document.getElementById("staffList").innerHTML = staff.length
+        ? staff.map(u => `<div class="bg-white p-3 rounded-xl border border-slate-100 flex justify-between"><div><b>${u.name}</b> · ${u.id}<div class="text-slate-500">${u.mobile}</div></div><div class="font-bold text-[#187A38]">₹${u.salary}</div></div>`).join("")
+        : `<p class="text-slate-400">No staff added yet.</p>`;
+
+      document.getElementById("payrollList").innerHTML = staff.length
+        ? staff.map(u => `<div class="bg-white p-3 rounded-xl border border-slate-100 flex justify-between"><span>${u.name} (${u.id})</span><b>₹${u.salary}</b></div>`).join("")
+        : `<p class="text-slate-400">No payroll records.</p>`;
+    }
+
+    async function fetchBoot() {
+      try {
+        const res = await fetch(HRMS_API_URL + "?action=boot");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        if (data.hub) state.hub = { ...state.hub, ...data.hub };
+        if (Array.isArray(data.users) && data.users.length) state.users = data.users;
+        if (Array.isArray(data.attendance)) state.attendance = data.attendance;
+        saveLocal();
+        setSyncStatus(true, "Google Sheet Connected");
+      } catch (_) {
+        setSyncStatus(false, "Offline Cache");
+      }
+    }
+
+    (async function boot() {
+      loadLocal();
+      await flushQueue();
+      await fetchBoot();
+      document.getElementById("bootOverlay").classList.add("hidden");
+      if (state.sessionUser) enterApp();
+      else document.getElementById("authScreen").classList.remove("hidden");
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+</body>
+</html>
